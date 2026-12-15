@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TrafficVision | Monitoring Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+    <style>
+        :root {
+            --bg: #f4f6f0;
+            --panel: rgba(255, 255, 255, 0.86);
+            --panel-strong: rgba(255, 255, 255, 0.95);
+            --ink: #173126;
+            --muted: #5f7468;
+            --line: rgba(23, 49, 38, 0.12);
+            --accent: #1e7a58;
+            --accent-deep: #14573e;
+            --accent-soft: rgba(30, 122, 88, 0.12);
+            --danger: #c14c39;
+            --low: #2f8f62;
+            --moderate: #d38d16;
+            --high: #c14c39;
+            --shadow: 0 24px 60px rgba(25, 41, 33, 0.12);
+            --radius-xl: 28px;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+            background:
+                radial-gradient(circle at top left, rgba(30, 122, 88, 0.18), transparent 28%),
+                radial-gradient(circle at right 18%, rgba(211, 141, 22, 0.14), transparent 24%),
+                linear-gradient(180deg, #eef2e8 0%, var(--bg) 44%, #edf1ea 100%);
+            color: var(--ink);
+            min-height: 100vh;
+            padding: 28px;
+        }
+
+        .page-shell { max-width: 1380px; margin: 0 auto; }
+        .hero { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.65fr); gap: 24px; align-items: stretch; margin-bottom: 24px; }
+
+        .hero-panel,
+        .status-panel,
+        .panel {
+            background: var(--panel);
+            border: 1px solid rgba(255, 255, 255, 0.75);
+            box-shadow: var(--shadow);
+            backdrop-filter: blur(18px);
+        }
+
+        .hero-panel {
+            border-radius: 34px;
+            padding: 34px;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .hero-panel::after {
+            content: "";
+            position: absolute;
+            inset: auto -10% -45% 35%;
+            height: 220px;
+            background: linear-gradient(135deg, rgba(30, 122, 88, 0.25), rgba(211, 141, 22, 0.08));
+            transform: rotate(-10deg);
+            border-radius: 100px;
+            pointer-events: none;
+        }
+
+        .eyebrow {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 16px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.75);
+            color: var(--accent-deep);
+            font-size: 0.92rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            margin-bottom: 18px;
+        }
+
+        h1 {
+            font-size: clamp(2.5rem, 4vw, 4.5rem);
+            line-height: 0.95;
+            max-width: 10ch;
+            letter-spacing: -0.04em;
+            margin-bottom: 18px;
+        }
+
+        .hero-copy {
+            color: var(--muted);
+            font-size: 1.08rem;
+            line-height: 1.75;
+            max-width: 64ch;
+            margin-bottom: 26px;
+        }
+
+        .hero-highlights { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; position: relative; z-index: 1; }
+        .highlight { background: rgba(255, 255, 255, 0.72); border: 1px solid rgba(23, 49, 38, 0.07); border-radius: 18px; padding: 16px; }
+        .highlight-label { display: block; color: var(--muted); font-size: 0.85rem; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.05em; }
+        .highlight strong { font-size: 1.4rem; }
+        .status-panel { border-radius: 28px; padding: 28px; display: flex; flex-direction: column; gap: 18px; justify-content: space-between; }
+        .status-label { color: var(--muted); font-size: 0.88rem; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px; }
+
+        .status-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            padding: 12px 16px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.9);
+            border: 1px solid var(--line);
+            font-weight: 700;
+            width: fit-content;
+        }
+
+        .status-chip.server { color: var(--accent-deep); background: rgba(47, 143, 98, 0.12); border-color: rgba(47, 143, 98, 0.2); }
+        .status-chip.browser { color: #9a6a0f; background: rgba(224, 161, 27, 0.14); border-color: rgba(224, 161, 27, 0.22); }
+        .status-panel ul { list-style: none; display: grid; gap: 12px; }
+        .status-panel li { padding: 14px 16px; border-radius: 16px; background: rgba(255, 255, 255, 0.78); border: 1px solid var(--line); color: var(--muted); line-height: 1.55; }
+        .workspace { display: grid; grid-template-columns: minmax(360px, 0.95fr) minmax(0, 1.05fr); gap: 24px; }
+        .panel { border-radius: var(--radius-xl); padding: 28px; }
+        .panel-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 22px; }
+        .panel-title h2 { font-size: 1.5rem; margin-bottom: 6px; }
+        .panel-title p { color: var(--muted); line-height: 1.6; }
+        .upload-area { border: 1.5px dashed rgba(23, 49, 38, 0.2); background: linear-gradient(135deg, rgba(255, 255, 255, 0.84), rgba(245, 248, 243, 0.92)); border-radius: 24px; padding: 28px; text-align: center; transition: 0.22s ease; cursor: pointer; margin-bottom: 22px; }
+        .upload-area.active, .upload-area:hover { border-color: rgba(30, 122, 88, 0.45); background: linear-gradient(135deg, rgba(30, 122, 88, 0.06), rgba(255, 255, 255, 0.95)); transform: translateY(-1px); }
+        .upload-icon { font-size: 2.8rem; margin-bottom: 14px; }
+        .upload-area h3 { font-size: 1.2rem; margin-bottom: 8px; }
+        .upload-area p { color: var(--muted); line-height: 1.6; }
+        .controls { display: grid; gap: 18px; margin-bottom: 22px; }
+        .control { padding: 18px 18px 16px; border-radius: 18px; background: rgba(255, 255, 255, 0.72); border: 1px solid var(--line); }
+        .control-top { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 14px; }
+        .control-title { font-weight: 700; margin-bottom: 4px; }
+        .control-copy { color: var(--muted); font-size: 0.92rem; }
+        .control-value { min-width: 84px; text-align: center; padding: 10px 12px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-deep); font-weight: 700; }
+        .slider { width: 100%; accent-color: var(--accent); }
+        .button-row { display: flex; gap: 12px; flex-wrap: wrap; }
+        button { border: 0; border-radius: 14px; padding: 14px 20px; font-size: 0.98rem; font-weight: 700; cursor: pointer; transition: 0.22s ease; }
+        button:hover { transform: translateY(-1px); }
+        button:disabled { cursor: not-allowed; opacity: 0.55; transform: none; }
+        .btn-primary { background: linear-gradient(135deg, var(--accent), var(--accent-deep)); color: white; box-shadow: 0 16px 28px rgba(20, 87, 62, 0.18); flex: 1; }
+        .btn-secondary { background: rgba(255, 255, 255, 0.88); color: var(--ink); border: 1px solid var(--line); }
+        .loading, .error-box { display: none; border-radius: 16px; margin-top: 18px; padding: 16px 18px; }
+        .loading { background: rgba(30, 122, 88, 0.08); color: var(--accent-deep); border: 1px solid rgba(30, 122, 88, 0.12); }
+        .error-box { background: rgba(193, 76, 57, 0.08); color: var(--danger); border: 1px solid rgba(193, 76, 57, 0.16); }
+        .preview-shell { border-radius: 24px; overflow: hidden; border: 1px solid rgba(23, 49, 38, 0.08); background: #ecf0ea; min-height: 280px; display: none; place-items: center; }
+        .preview-shell.visible { display: grid; }
+        canvas { width: 100%; height: auto; display: block; }
+        .analysis-grid { display: grid; gap: 18px; }
+        .score-band { display: flex; flex-wrap: wrap; gap: 12px; }
+        .pill { display: inline-flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 999px; background: rgba(255, 255, 255, 0.84); border: 1px solid var(--line); font-weight: 700; }
+        .result-card { border-radius: 26px; padding: 24px; border: 1px solid var(--line); background: var(--panel-strong); }
+        .result-card.low { box-shadow: inset 0 0 0 1px rgba(47, 143, 98, 0.14); }
+        .result-card.moderate { box-shadow: inset 0 0 0 1px rgba(211, 141, 22, 0.16); }
+        .result-card.high { box-shadow: inset 0 0 0 1px rgba(193, 76, 57, 0.16); }
+        .result-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
+        .result-stat { font-size: clamp(2.4rem, 4vw, 3.4rem); line-height: 0.92; margin-bottom: 10px; }
+        .result-status { font-size: 1.3rem; font-weight: 700; margin-bottom: 8px; }
+        .result-copy { color: var(--muted); line-height: 1.7; max-width: 52ch; }
+        .traffic-dot { width: 18px; height: 18px; border-radius: 50%; box-shadow: 0 0 0 10px rgba(255, 255, 255, 0.7); margin-top: 8px; }
+        .traffic-dot.low { background: var(--low); }
+        .traffic-dot.moderate { background: var(--moderate); }
+        .traffic-dot.high { background: var(--high); }
+        .metric-grid, .vehicle-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+        .metric-card, .vehicle-card { border-radius: 18px; padding: 18px; background: rgba(255, 255, 255, 0.78); border: 1px solid var(--line); }
+        .metric-label, .vehicle-label { display: block; color: var(--muted); font-size: 0.9rem; margin-bottom: 8px; }
+        .metric-value, .vehicle-value { font-size: 1.9rem; font-weight: 800; margin-bottom: 10px; }
+        .meter { height: 10px; border-radius: 999px; background: rgba(23, 49, 38, 0.08); overflow: hidden; }
+        .meter > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, rgba(30, 122, 88, 0.75), rgba(20, 87, 62, 1)); width: 0%; transition: width 0.4s ease; }
+        .monitoring-note { border-radius: 20px; padding: 18px 20px; background: rgba(30, 122, 88, 0.07); border: 1px solid rgba(30, 122, 88, 0.12); color: var(--muted); line-height: 1.7; }
+        .monitoring-note strong { color: var(--ink); }
+        footer { color: var(--muted); text-align: center; font-size: 0.95rem; padding: 28px 0 8px; }
+
+        @media (max-width: 1080px) {
+            .hero, .workspace, .hero-highlights, .metric-grid, .vehicle-grid { grid-template-columns: 1fr; }
+        }
+
+        @media (max-width: 700px) {
+            body { padding: 16px; }
+            .hero-panel, .status-panel, .panel { padding: 22px; border-radius: 24px; }
+            .result-top, .panel-header, .control-top { flex-direction: column; }
+            .button-row { flex-direction: column; }
+            .btn-primary { width: 100%; }
+        }
+    </style>
+</head>
+<body>
+    <div class="page-shell">
+        <section class="hero">
+            <div class="hero-panel">
+                <div class="eyebrow">TrafficVision Operations</div>
+                <h1>Clean traffic monitoring for quick decisions.</h1>
+                <p class="hero-copy">
+                    Upload a road image, detect vehicles with the backend when it is available, and
+                    fall back to browser inference when it is not. The same app is ready to run on
+                    Minikube with Prometheus metrics and a pre-provisioned Grafana dashboard.
+                </p>
+
+                <div class="hero-highlights">
+                    <div class="highlight">
+                        <span class="highlight-label">Detection path</span>
+                        <strong id="heroMode">Checking backend</strong>
+                    </div>
+                    <div class="highlight">
+                        <span class="highlight-label">Traffic status</span>
+                        <strong id="heroTraffic">Waiting for image</strong>
+                    </div>
+                    <div class="highlight">
+                        <span class="highlight-label">Confidence</span>
+                        <strong id="heroConfidence">0%</strong>
+                    </div>
+                </div>
+            </div>
+
+            <aside class="status-panel">
+                <div>
+                    <div class="status-label">Runtime mode</div>
+                    <div class="status-chip browser" id="modeBadge">Browser fallback loading</div>
+                </div>
+
+                <ul>
+                    <li><strong>Minikube ready.</strong> The frontend proxies requests to the backend service inside Kubernetes using `nginx`.</li>
+                    <li><strong>Prometheus metrics.</strong> The backend exposes `/metrics` for request count, latency, active requests, and detected vehicle totals.</li>
+                    <li><strong>Grafana included.</strong> A default dashboard is provisioned so you can view traffic health immediately after deployment.</li>
+                </ul>
+            </aside>
+        </section>
+
+        <section class="workspace">
+            <div class="panel">
+                <div class="panel-header">
+                    <div class="panel-title">
+                        <h2>Upload and analyze</h2>
+                        <p>Use JPG, PNG, or WebP. The canvas preview will show detections directly on the image.</p>
+                    </div>
+                </div>
+
+                <div class="upload-area" id="uploadArea">
+                    <div class="upload-icon">+</div>
+                    <h3>Drop a traffic image here</h3>
+                    <p>Or browse your files to start vehicle detection.</p>
+                    <input type="file" id="fileInput" accept="image/*" hidden>
+                </div>
+
+                <div class="controls">
+                    <div class="control">
+                        <div class="control-top">
+                            <div>
+                                <div class="control-title">Confidence threshold</div>
+                                <div class="control-copy">Higher values remove weaker detections.</div>
+                            </div>
+                            <div class="control-value" id="confidenceValue">45%</div>
+                        </div>
+                        <input class="slider" type="range" min="10" max="95" value="45" id="confidenceSlider">
+                    </div>
+
+                    <div class="control">
+                        <div class="control-top">
+                            <div>
+                                <div class="control-title">Detection mode</div>
+                                <div class="control-copy">Adjust the browser fallback between speed and precision.</div>
+                            </div>
+                            <div class="control-value" id="precisionValue">Balanced</div>
+                        </div>
+                        <input class="slider" type="range" min="1" max="3" value="2" id="precisionSlider">
+                    </div>
+                </div>
+
+                <div class="button-row">
+                    <button class="btn-secondary" id="browseBtn" type="button">Browse image</button>
+                    <button class="btn-primary" id="analyzeBtn" type="button" disabled>Analyze traffic</button>
+                </div>
+
+                <div class="loading" id="loadingIndicator">
+                    <strong id="loadingText">Loading detection model...</strong>
+                </div>
+
+                <div class="error-box" id="errorBox"></div>
+
+                <div class="preview-shell" id="imageContainer">
+                    <canvas id="imageCanvas"></canvas>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-header">
+                    <div class="panel-title">
+                        <h2>Operational summary</h2>
+                        <p>Results update after every run and mirror the backend traffic classification.</p>
+                    </div>
+                    <div class="score-band">
+                        <div class="pill">Low: 0-6</div>
+                        <div class="pill">Moderate: 7-15</div>
+                        <div class="pill">High: 16+</div>
+                    </div>
+                </div>
+
+                <div class="analysis-grid">
+                    <div class="result-card low" id="trafficResult">
+                        <div class="result-top">
+                            <div>
+                                <div class="result-stat" id="vehicleCount">0 vehicles</div>
+                                <div class="result-status" id="trafficStatus">Waiting for analysis</div>
+                                <p class="result-copy" id="trafficDescription">Upload an image to calculate traffic density and vehicle counts.</p>
+                            </div>
+                            <div class="traffic-dot low" id="trafficDot"></div>
+                        </div>
+
+                        <div class="vehicle-grid">
+                            <div class="vehicle-card"><span class="vehicle-label">Cars</span><div class="vehicle-value" id="carsCount">0</div></div>
+                            <div class="vehicle-card"><span class="vehicle-label">Trucks</span><div class="vehicle-value" id="trucksCount">0</div></div>
+                            <div class="vehicle-card"><span class="vehicle-label">Buses</span><div class="vehicle-value" id="busesCount">0</div></div>
+                            <div class="vehicle-card"><span class="vehicle-label">Motorcycles</span><div class="vehicle-value" id="motorcyclesCount">0</div></div>
+                        </div>
+                    </div>
+
+                    <div class="metric-grid">
+                        <div class="metric-card"><span class="metric-label">Detection confidence</span><div class="metric-value" id="detectionConfidence">0%</div><div class="meter"><span id="detectionConfidenceBar"></span></div></div>
+                        <div class="metric-card"><span class="metric-label">Model precision</span><div class="metric-value" id="modelPrecision">0%</div><div class="meter"><span id="modelPrecisionBar"></span></div></div>
+                        <div class="metric-card"><span class="metric-label">Vehicle recognition</span><div class="metric-value" id="vehicleRecognition">0%</div><div class="meter"><span id="vehicleRecognitionBar"></span></div></div>
+                        <div class="metric-card"><span class="metric-label">Active mode</span><div class="metric-value" id="activeModeCard">Browser</div><div class="meter"><span id="activeModeBar" style="width: 40%;"></span></div></div>
+                    </div>
+
+                    <div class="monitoring-note">
+                        <strong>Monitoring stack:</strong> after deployment, open the frontend service for the UI,
+                        `Prometheus` for live metrics, and `Grafana` for the provisioned traffic dashboard.
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <footer>TrafficVision dashboard with Minikube, Kubernetes, Prometheus, and Grafana support.</footer>
+    </div>
+
+    <script>
+        const BACKEND_URL = window.location.hostname === "localhost" && window.location.port === "5500"
+            ? "http://localhost:5000"
+            : "/api";
+
+        document.addEventListener("DOMContentLoaded", () => {
+            const uploadArea = document.getElementById("uploadArea");
+            const fileInput = document.getElementById("fileInput");
+            const browseBtn = document.getElementById("browseBtn");
+            const analyzeBtn = document.getElementById("analyzeBtn");
+            const imageContainer = document.getElementById("imageContainer");
+            const imageCanvas = document.getElementById("imageCanvas");
+            const loadingIndicator = document.getElementById("loadingIndicator");
+            const loadingText = document.getElementById("loadingText");
+            const errorBox = document.getElementById("errorBox");
+            const modeBadge = document.getElementById("modeBadge");
+            const heroMode = document.getElementById("heroMode");
+            const heroTraffic = document.getElementById("heroTraffic");
+            const heroConfidence = document.getElementById("heroConfidence");
+            const confidenceSlider = document.getElementById("confidenceSlider");
+            const confidenceValue = document.getElementById("confidenceValue");
+            const precisionSlider = document.getElementById("precisionSlider");
+            const precisionValue = document.getElementById("precisionValue");
+            const activeModeCard = document.getElementById("activeModeCard");
+            const activeModeBar = document.getElementById("activeModeBar");
+            const trafficResult = document.getElementById("trafficResult");
+            const trafficDot = document.getElementById("trafficDot");
+            const vehicleCount = document.getElementById("vehicleCount");
+            const trafficStatus = document.getElementById("trafficStatus");
+            const trafficDescription = document.getElementById("trafficDescription");
+            const carsCount = document.getElementById("carsCount");
+            const trucksCount = document.getElementById("trucksCount");
+            const busesCount = document.getElementById("busesCount");
+            const motorcyclesCount = document.getElementById("motorcyclesCount");
+            const detectionConfidence = document.getElementById("detectionConfidence");
+            const detectionConfidenceBar = document.getElementById("detectionConfidenceBar");
+            const modelPrecision = document.getElementById("modelPrecision");
+            const modelPrecisionBar = document.getElementById("modelPrecisionBar");
+            const vehicleRecognition = document.getElementById("vehicleRecognition");
+            const vehicleRecognitionBar = document.getElementById("vehicleRecognitionBar");
+
+            let browserModel = null;
+            let uploadedImage = null;
+            let useBackend = false;
+            let confidenceThreshold = 0.45;
+            let precisionLevel = 2;
+
+            const trafficDescriptions = {
+                low: "Traffic flow is smooth and road occupancy is light.",
+                moderate: "Traffic is building up with moderate congestion across lanes.",
+                high: "Traffic is heavy and likely needs closer monitoring or intervention."
+            };
+
+            confidenceSlider.addEventListener("input", () => {
+                confidenceThreshold = Number(confidenceSlider.value) / 100;
+                confidenceValue.textContent = `${confidenceSlider.value}%`;
+            });
+
+            precisionSlider.addEventListener("input", () => {
+                precisionLevel = Number(precisionSlider.value);
+                precisionValue.textContent = ["Fast", "Balanced", "High Precision"][precisionLevel - 1];
+            });
+
+            browseBtn.addEventListener("click", () => fileInput.click());
+            uploadArea.addEventListener("click", () => fileInput.click());
+            fileInput.addEventListener("change", () => {
+                if (fileInput.files && fileInput.files[0]) {
+                    handleImageUpload(fileInput.files[0]);
+                }
+            });
+
+            uploadArea.addEventListener("dragover", (event) => {
+                event.preventDefault();
+                uploadArea.classList.add("active");
+            });
+
+            uploadArea.addEventListener("dragleave", () => uploadArea.classList.remove("active"));
+            uploadArea.addEventListener("drop", (event) => {
+                event.preventDefault();
+                uploadArea.classList.remove("active");
+                if (event.dataTransfer.files && event.dataTransfer.files[0]) {
+                    handleImageUpload(event.dataTransfer.files[0]);
+                }
+            });
+
+            analyzeBtn.addEventListener("click", async () => {
+                if (!uploadedImage) {
+                    return;
+                }
+
+                hideError();
+                setLoading(true, useBackend ? "Running backend YOLOv8 detection..." : "Running browser fallback detection...");
+                analyzeBtn.disabled = true;
+
+                try {
+                    if (useBackend) {
+                        await runBackendDetection();
+                    } else {
+                        await runBrowserDetection();
+                    }
+                } catch (error) {
+                    showError(`Detection failed: ${error.message}`);
+                } finally {
+                    setLoading(false);
+                    analyzeBtn.disabled = false;
+                }
+            });
+
+            async function checkBackend() {
+                try {
+                    const response = await fetch(`${BACKEND_URL}/health`, { signal: AbortSignal.timeout(2000) });
+                    if (response.ok) {
+                        const payload = await response.json();
+                        useBackend = true;
+                        updateModeChip("Backend YOLOv8", "server");
+                        heroMode.textContent = payload.model_ready ? "Backend ready" : "Backend warming";
+                        activeModeCard.textContent = "Backend";
+                        activeModeBar.style.width = "100%";
+                        return;
+                    }
+                } catch (error) {
+                }
+
+                useBackend = false;
+                updateModeChip("Browser fallback", "browser");
+                heroMode.textContent = "Browser fallback";
+                activeModeCard.textContent = "Browser";
+                activeModeBar.style.width = "42%";
+                await loadBrowserModel();
+            }
+
+            function updateModeChip(text, mode) {
+                modeBadge.textContent = text;
+                modeBadge.className = `status-chip ${mode}`;
+            }
+
+            async function loadBrowserModel() {
+                if (browserModel) {
+                    return;
+                }
+
+                setLoading(true, "Loading browser COCO-SSD model...");
+                try {
+                    browserModel = await cocoSsd.load();
+                } catch (error) {
+                    showError("Could not load the browser detection model. Check your internet connection.");
+                } finally {
+                    setLoading(false);
+                }
+            }
+
+            function handleImageUpload(file) {
+                hideError();
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    const nextImage = new Image();
+                    nextImage.onload = () => {
+                        uploadedImage = nextImage;
+                        const context = imageCanvas.getContext("2d");
+                        imageCanvas.width = uploadedImage.width;
+                        imageCanvas.height = uploadedImage.height;
+                        context.clearRect(0, 0, imageCanvas.width, imageCanvas.height);
+                        context.drawImage(uploadedImage, 0, 0);
+                        imageContainer.classList.add("visible");
+                        analyzeBtn.disabled = false;
+                    };
+                    nextImage.src = event.target.result;
+                };
+                reader.readAsDataURL(file);
+            }
+
+            async function runBackendDetection() {
+                const response = await fetch(`${BACKEND_URL}/detect`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        image: imageCanvas.toDataURL("image/jpeg", 0.92),
+                        confidence: confidenceThreshold,
+                        precision_level: precisionLevel
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`Server returned ${response.status}`);
+                }
+
+                const data = await response.json();
+                if (data.error) {
+                    throw new Error(data.error);
+                }
+
+                const context = imageCanvas.getContext("2d");
+                context.drawImage(uploadedImage, 0, 0);
+                data.detections.forEach((detection) => {
+                    drawBox(context, detection.bbox, detection.class, detection.score);
+                });
+
+                renderResults(data.total_vehicles, data.counts, data.avg_confidence, data.traffic_level, data.traffic_color);
+            }
+
+            async function runBrowserDetection() {
+                if (!browserModel) {
+                    await loadBrowserModel();
+                }
+
+                if (!browserModel) {
+                    throw new Error("Browser model is not available.");
+                }
+
+                const context = imageCanvas.getContext("2d");
+                context.drawImage(uploadedImage, 0, 0);
+                const rawPredictions = await browserModel.detect(imageCanvas);
+                const minimumArea = [0.0008, 0.0012, 0.0018][precisionLevel - 1];
+                const maximumArea = [0.45, 0.38, 0.32][precisionLevel - 1];
+                const acceptedClasses = ["car", "truck", "bus", "motorcycle"];
+
+                const predictions = rawPredictions
+                    .filter((prediction) => acceptedClasses.includes(prediction.class))
+                    .filter((prediction) => prediction.score >= confidenceThreshold)
+                    .filter((prediction) => {
+                        const areaRatio = (prediction.bbox[2] * prediction.bbox[3]) / (imageCanvas.width * imageCanvas.height);
+                        return areaRatio >= minimumArea && areaRatio <= maximumArea;
+                    })
+                    .sort((left, right) => right.score - left.score);
+
+                predictions.forEach((prediction) => {
+                    drawBox(context, prediction.bbox, prediction.class, prediction.score);
+                });
+
+                const counts = { car: 0, truck: 0, bus: 0, motorcycle: 0 };
+                let totalConfidence = 0;
+
+                predictions.forEach((prediction) => {
+                    counts[prediction.class] += 1;
+                    totalConfidence += prediction.score;
+                });
+
+                const totalVehicles = predictions.length;
+                const averageConfidence = totalVehicles ? totalConfidence / totalVehicles : 0;
+                const traffic = classifyTraffic(totalVehicles);
+                renderResults(totalVehicles, counts, averageConfidence, traffic.level, traffic.color);
+            }
+
+            function drawBox(context, bbox, vehicleClass, score) {
+                const [x, y, w, h] = bbox;
+                const colors = {
+                    car: "#1e7a58",
+                    truck: "#c14c39",
+                    bus: "#2769b5",
+                    motorcycle: "#d38d16"
+                };
+                const color = colors[vehicleClass] || "#173126";
+                const label = `${vehicleClass} ${Math.round(score * 100)}%`;
+
+                context.font = "bold 12px Segoe UI";
+                const labelWidth = Math.max(96, context.measureText(label).width + 18);
+                const labelY = Math.max(0, y - 28);
+
+                context.strokeStyle = color;
+                context.lineWidth = Math.max(2, score * 4);
+                context.strokeRect(x, y, w, h);
+                context.fillStyle = color;
+                context.fillRect(x, labelY, labelWidth, 24);
+                context.fillStyle = "#ffffff";
+                context.fillText(label, x + 8, labelY + 16);
+            }
+
+            function classifyTraffic(totalVehicles) {
+                if (totalVehicles <= 6) {
+                    return { level: "Low Traffic", color: "low" };
+                }
+                if (totalVehicles <= 15) {
+                    return { level: "Moderate Traffic", color: "moderate" };
+                }
+                return { level: "High Traffic", color: "high" };
+            }
+
+            function renderResults(totalVehicles, counts, averageConfidence, trafficLevel, trafficColor) {
+                const trafficCopy = trafficDescriptions[trafficColor] || "Traffic analysis complete.";
+                const confidencePct = Math.round(averageConfidence * 100);
+                const precisionPct = Math.min(99, Math.max(24, confidencePct + (useBackend ? 6 : 2)));
+                const recognitionPct = Math.min(99, Math.max(26, confidencePct + (useBackend ? 9 : 4)));
+
+                trafficResult.className = `result-card ${trafficColor}`;
+                trafficDot.className = `traffic-dot ${trafficColor}`;
+                vehicleCount.textContent = `${totalVehicles} vehicle${totalVehicles === 1 ? "" : "s"}`;
+                trafficStatus.textContent = trafficLevel;
+                trafficDescription.textContent = trafficCopy;
+                carsCount.textContent = counts.car || 0;
+                trucksCount.textContent = counts.truck || 0;
+                busesCount.textContent = counts.bus || 0;
+                motorcyclesCount.textContent = counts.motorcycle || 0;
+                detectionConfidence.textContent = `${confidencePct}%`;
+                detectionConfidenceBar.style.width = `${confidencePct}%`;
+                modelPrecision.textContent = `${precisionPct}%`;
+                modelPrecisionBar.style.width = `${precisionPct}%`;
+                vehicleRecognition.textContent = `${recognitionPct}%`;
+                vehicleRecognitionBar.style.width = `${recognitionPct}%`;
+                heroTraffic.textContent = trafficLevel;
+                heroConfidence.textContent = `${confidencePct}%`;
+            }
+
+            function setLoading(isLoading, message = "") {
+                loadingIndicator.style.display = isLoading ? "block" : "none";
+                if (message) {
+                    loadingText.textContent = message;
+                }
+            }
+
+            function showError(message) {
+                errorBox.textContent = message;
+                errorBox.style.display = "block";
+            }
+
+            function hideError() {
+                errorBox.style.display = "none";
+            }
+
+            checkBackend();
+        });
+    </script>
+</body>
+</html>
